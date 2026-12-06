@@ -1,6 +1,7 @@
 """Command-line entry point for Sound Gate."""
 
 import argparse
+from importlib.metadata import version
 import json
 import math
 import sys
@@ -23,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Check 16-bit PCM WAV files for common audio defects.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('sound-gate')}")
     parser.add_argument("files", metavar="WAV", type=Path, nargs="+", help="input files")
     parser.add_argument("--json", action="store_true", help="emit one JSON object per input")
     defaults = Thresholds()

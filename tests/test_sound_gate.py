@@ -187,3 +187,9 @@ def test_invalid_arguments_are_exit_code_two(args):
     result = run_cli(*args)
     assert result.returncode == 2
     assert "usage:" in result.stderr
+
+
+def test_version_flag():
+    result = run_cli("--version")
+    assert result.returncode == 0
+    assert result.stdout.strip() == "sound-gate 0.1.0"
