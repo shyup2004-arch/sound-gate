@@ -1,11 +1,13 @@
 """Signal measurements and configurable defect thresholds."""
 
 import math
+import warnings
 import wave
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.io import wavfile
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import butter, correlate, resample_poly, sosfilt
 
@@ -39,7 +41,15 @@ class Thresholds:
 
 
 def load_wav(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as source:
+    try:
+        source = wave.open(str(path), "rb")
+    except wave.Error as error:
+        # Python before 3.12 does not recognize WAVE_FORMAT_EXTENSIBLE (0xFFFE).
+        if str(error) != "unknown format: 65534":
+            raise
+        return _load_extensible_wav(path)
+
+    with source:
         rate = source.getframerate()
         channels = source.getnchannels()
         frame_count = source.getnframes()
@@ -54,6 +64,28 @@ def load_wav(path: Path) -> tuple[np.ndarray, int]:
         raise ValueError("WAV audio data is truncated")
     samples = np.frombuffer(payload, dtype="<i2").reshape(-1, channels)
     return samples.mean(axis=1) / 32768, rate
+
+
+def _load_extensible_wav(path: Path) -> tuple[np.ndarray, int]:
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", message=r"Chunk \(non-data\) not understood", category=wavfile.WavFileWarning,
+        )
+        warnings.filterwarnings(
+            "error", message="Reached EOF prematurely|Incomplete chunk ID", category=wavfile.WavFileWarning,
+        )
+        try:
+            rate, samples = wavfile.read(path)
+        except wavfile.WavFileWarning as error:
+            raise ValueError("WAV audio data is truncated") from error
+
+    if samples.dtype.kind != "i" or samples.dtype.itemsize != 2:
+        raise ValueError("expected a 16-bit PCM WAV file")
+    if rate < MIN_SAMPLE_RATE:
+        raise ValueError(f"sample rate must be at least {MIN_SAMPLE_RATE} Hz")
+    if not len(samples):
+        raise ValueError("WAV contains no audio frames")
+    return samples.reshape(len(samples), -1).mean(axis=1) / 32768, rate
 
 
 def resample(samples: np.ndarray, rate: int, target: int) -> np.ndarray:

@@ -1,4 +1,5 @@
 import json
+import struct
 import subprocess
 import sys
 import wave
@@ -25,6 +26,20 @@ def write_wav(path, samples, rate=RATE):
         output.setsampwidth(2)
         output.setframerate(rate)
         output.writeframes(pcm.tobytes())
+    return path
+
+
+def write_extensible_wav(path, samples, subformat=1):
+    channels = samples.shape[1]
+    block_size = samples.dtype.itemsize * channels
+    bits = samples.dtype.itemsize * 8
+    guid = struct.pack("<I", subformat) + bytes.fromhex("00001000800000aa00389b71")
+    fmt = struct.pack(
+        "<HHIIHHHHI", 0xFFFE, channels, RATE, RATE * block_size, block_size, bits, 22, bits, 3,
+    ) + guid
+    payload = samples.tobytes()
+    body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(payload)) + payload
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
     return path
 
 
@@ -111,6 +126,33 @@ def run_cli(*args, encoding=None):
         [sys.executable, "-m", "sound_gate", *map(str, args)],
         capture_output=True, text=True, encoding=encoding, check=False,
     )
+
+
+def test_extensible_pcm_matches_regular_pcm(tmp_path):
+    stereo = np.column_stack((tone(0.08), tone(0.16)))
+    normal = write_wav(tmp_path / "pcm.wav", stereo)
+    extensible = write_extensible_wav(tmp_path / "extensible.wav", (stereo * 32768).astype("<i2"))
+
+    result = run_cli("--json", extensible)
+    assert result.returncode == 0, result.stdout
+    assert not result.stderr
+    assert json.loads(result.stdout) == {**measure(normal, Thresholds()), "file": str(extensible)}
+
+
+@pytest.mark.parametrize("kind", ["float", "truncated"])
+def test_extensible_unsupported_or_truncated_input_is_an_error(tmp_path, kind):
+    path = tmp_path / "invalid-extensible.wav"
+    stereo = np.column_stack((tone(0.08), tone(0.16)))
+    if kind == "float":
+        write_extensible_wav(path, stereo.astype("<f4"), subformat=3)
+    else:
+        write_extensible_wav(path, (stereo * 32768).astype("<i2"))
+        path.write_bytes(path.read_bytes()[:-4])
+
+    result = run_cli("--json", path)
+    assert result.returncode == 2, result.stdout
+    assert not result.stderr
+    assert json.loads(result.stdout)["status"] == "error"
 
 
 @pytest.mark.parametrize(("name", "exit_code", "status"), [
