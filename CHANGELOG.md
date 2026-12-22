@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The GitHub Action annotates each failing WAV with its defect names or read error. The CLI's text and JSON output and exit codes are unchanged.
+
 ## 0.3.0 - 2026-12-08
 
 - Add a GitHub Action: `uses: shyup2004-arch/sound-gate@v0.3.0`.

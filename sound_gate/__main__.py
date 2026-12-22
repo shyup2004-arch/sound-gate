@@ -18,6 +18,16 @@ def finite_number(value: str) -> float:
     return number
 
 
+def _escape_data(text: str) -> str:
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _annotate(path: Path, message: str) -> None:
+    # Workflow command properties also reserve colons and commas.
+    filename = _escape_data(path.as_posix()).replace(":", "%3A").replace(",", "%2C")
+    print(f"::error file={filename}::{_escape_data(message)}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sound-gate",
@@ -27,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('sound-gate')}")
     parser.add_argument("files", metavar="WAV", type=Path, nargs="+", help="input files")
     parser.add_argument("--json", action="store_true", help="emit one JSON object per input")
+    parser.add_argument("--github-annotations", action="store_true", help=argparse.SUPPRESS)
     defaults = Thresholds()
     threshold_help = {
         "clip_crest": "clipping crest-factor cutoff",
@@ -62,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({"file": str(path), "status": "error", "error": message}))
             else:
                 print(f"ERROR | {path} | {message}", file=sys.stderr)
+            if args.github_annotations:
+                _annotate(path, message)
             exit_code = 2
             continue
 
@@ -74,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
             encoding = sys.stdout.encoding or "utf-8"
             print(line.encode(encoding, "backslashreplace").decode(encoding))
         if result["defects"]:
+            if args.github_annotations:
+                _annotate(path, ", ".join(result["defects"]))
             exit_code = max(exit_code, 1)
     return exit_code
 

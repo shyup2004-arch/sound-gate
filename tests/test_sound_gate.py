@@ -4,6 +4,7 @@ import subprocess
 import sys
 import wave
 from importlib.metadata import version
+from urllib.parse import unquote
 
 import numpy as np
 import pytest
@@ -201,6 +202,37 @@ def test_batch_continues_after_error_and_reports_highest_exit_code(clips, tmp_pa
     assert result.returncode == 2
     rows = [json.loads(line) for line in result.stdout.splitlines()]
     assert [row["status"] for row in rows] == ["fail", "error", "pass"]
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_github_annotations_only_add_errors_to_stderr(clips, tmp_path, flags):
+    silent = write_wav(tmp_path / "take 50%, quiet.wav", np.zeros(RATE))
+    files = [clips["clean"], clips["click"], silent]
+    regular = run_cli(*flags, *files)
+    annotated = run_cli("--github-annotations", *flags, *files)
+
+    assert regular.returncode == annotated.returncode == 1
+    assert annotated.stdout == regular.stdout
+    assert not regular.stderr
+    errors = annotated.stderr.splitlines()
+    assert len(errors) == 2
+    assert errors[0].endswith("/click.wav::click")
+    assert errors[1].endswith("/take 50%25%2C quiet.wav::no_audio")
+    for line, path in zip(errors, files[1:], strict=True):
+        assert line.startswith("::error file=")
+        filename = line.removeprefix("::error file=").split("::", 1)[0]
+        assert ":" not in filename
+        assert unquote(filename) == path.as_posix()
+
+
+def test_github_annotations_report_read_errors(clips, tmp_path):
+    missing = tmp_path / "missing.wav"
+    result = run_cli("--github-annotations", "--json", missing, clips["clean"])
+    assert result.returncode == 2
+    error, clean = map(json.loads, result.stdout.splitlines())
+    assert error["status"] == "error"
+    assert clean["status"] == "pass"
+    assert result.stderr.strip().endswith(f"/missing.wav::{error['error']}")
 
 
 def test_threshold_can_be_overridden(clips):
