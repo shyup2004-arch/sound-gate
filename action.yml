@@ -35,4 +35,4 @@ runs:
           echo "::error::No WAV files match: $INPUT_FILES"
           exit 2
         fi
-        "$SOUND_GATE" $INPUT_ARGS "${files[@]}"
+        "$SOUND_GATE" --github-annotations $INPUT_ARGS "${files[@]}"
