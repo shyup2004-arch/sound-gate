@@ -31,7 +31,7 @@ def _annotate(path: Path, message: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sound-gate",
-        description="Check 16-bit PCM WAV files for common audio defects.",
+        description="Check 16-, 24-, and 32-bit integer PCM or 32-bit float WAV files for common audio defects.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('sound-gate')}")

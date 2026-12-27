@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Accept 24-bit and 32-bit integer PCM and 32-bit float WAV files, including extensible headers (#1).
 - The GitHub Action annotates each failing WAV with its defect names or read error. The CLI's text and JSON output and exit codes are unchanged.
 
 ## 0.3.0 - 2026-12-08

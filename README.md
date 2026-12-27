@@ -1,6 +1,6 @@
 # Sound Gate
 
-Sound Gate checks WAV files for common audio defects and returns an exit code for batch jobs and CI. It analyzes uncompressed 16-bit PCM WAV at sample rates of 8 kHz and above. Channels are averaged to mono. Most checks run at 16 kHz, while the upper hiss band uses the native audio at 32 kHz and above.
+Sound Gate checks WAV files for common audio defects and returns an exit code for batch jobs and CI. It accepts uncompressed WAV files at 8 kHz and above with 16-, 24-, or 32-bit integer PCM or 32-bit IEEE float samples. Channels are averaged to mono. Most checks run at 16 kHz, while the upper hiss band uses the native audio at 32 kHz and above.
 
 ## Install
 
