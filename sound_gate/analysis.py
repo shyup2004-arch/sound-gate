@@ -1,6 +1,7 @@
 """Signal measurements and configurable defect thresholds."""
 
 import math
+import struct
 import warnings
 import wave
 from dataclasses import dataclass
@@ -44,12 +45,19 @@ def load_wav(path: Path) -> tuple[np.ndarray, int]:
     try:
         source = wave.open(str(path), "rb")
     except wave.Error as error:
-        # Python before 3.12 does not recognize WAVE_FORMAT_EXTENSIBLE (0xFFFE).
-        if str(error) != "unknown format: 65534":
+        # Older Python versions reject all extensible headers. Newer ones
+        # report the float subtype GUID for extensible IEEE float files.
+        if str(error) not in {
+            "unknown format: 65534",
+            "unknown format: 3",
+            "unknown extended format: 00000003-0000-0010-8000-00aa00389b71",
+        }:
             raise
-        return _load_extensible_wav(path)
+        return _load_scipy_wav(path, str(error))
 
     with source:
+        if source.getsampwidth() in (3, 4):
+            return _load_scipy_wav(path)
         rate = source.getframerate()
         channels = source.getnchannels()
         frame_count = source.getnframes()
@@ -66,7 +74,7 @@ def load_wav(path: Path) -> tuple[np.ndarray, int]:
     return samples.mean(axis=1) / 32768, rate
 
 
-def _load_extensible_wav(path: Path) -> tuple[np.ndarray, int]:
+def _load_scipy_wav(path: Path, unsupported: str = "expected a 16-bit PCM WAV file") -> tuple[np.ndarray, int]:
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore", message=r"Chunk \(non-data\) not understood", category=wavfile.WavFileWarning,
@@ -76,16 +84,28 @@ def _load_extensible_wav(path: Path) -> tuple[np.ndarray, int]:
         )
         try:
             rate, samples = wavfile.read(path)
-        except wavfile.WavFileWarning as error:
+        except (wavfile.WavFileWarning, struct.error) as error:
             raise ValueError("WAV audio data is truncated") from error
+        except (ZeroDivisionError, UnboundLocalError) as error:
+            # SciPy can raise these for zero channels or a missing data chunk.
+            raise ValueError("incomplete or invalid WAV file") from error
 
-    if samples.dtype.kind != "i" or samples.dtype.itemsize != 2:
-        raise ValueError("expected a 16-bit PCM WAV file")
     if rate < MIN_SAMPLE_RATE:
         raise ValueError(f"sample rate must be at least {MIN_SAMPLE_RATE} Hz")
     if not len(samples):
         raise ValueError("WAV contains no audio frames")
-    return samples.reshape(len(samples), -1).mean(axis=1) / 32768, rate
+    if samples.dtype.kind == "i" and samples.dtype.itemsize in (2, 4):
+        # SciPy left-aligns packed 24-bit PCM in int32, so it shares the 32-bit scale.
+        scale = 2 ** (8 * samples.dtype.itemsize - 1)
+    elif samples.dtype.kind == "f" and samples.dtype.itemsize == 4:
+        if not np.isfinite(samples).all():
+            raise ValueError("WAV contains non-finite samples")
+        scale = 1
+    else:
+        raise ValueError(unsupported)
+    mono = samples.reshape(len(samples), -1).mean(axis=1, dtype=np.float64)
+    mono /= scale
+    return mono, rate
 
 
 def resample(samples: np.ndarray, rate: int, target: int) -> np.ndarray:

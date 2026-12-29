@@ -8,8 +8,9 @@ from urllib.parse import unquote
 
 import numpy as np
 import pytest
+from scipy.io import wavfile
 
-from sound_gate.analysis import Thresholds, measure
+from sound_gate.analysis import Thresholds, load_wav, measure
 
 
 RATE = 16_000
@@ -27,6 +28,17 @@ def write_wav(path, samples, rate=RATE):
         output.setsampwidth(2)
         output.setframerate(rate)
         output.writeframes(pcm.tobytes())
+    return path
+
+
+def write_pcm24(path, samples):
+    pcm = (samples * 2**23).astype("<i4")
+    packed = pcm.view(np.uint8).reshape(-1, 4)[:, :3]
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(pcm.shape[1] if pcm.ndim == 2 else 1)
+        output.setsampwidth(3)
+        output.setframerate(RATE)
+        output.writeframes(packed.tobytes())
     return path
 
 
@@ -129,6 +141,70 @@ def run_cli(*args, encoding=None):
     )
 
 
+def test_wav_formats_match_16_bit_loudness(tmp_path):
+    samples = tone(amplitude=0.3, duration=1)
+    pcm16 = write_wav(tmp_path / "i16.wav", samples)
+    pcm24 = write_pcm24(tmp_path / "i24.wav", samples)
+    pcm32 = tmp_path / "i32.wav"
+    float32 = tmp_path / "f32.wav"
+    wavfile.write(pcm32, RATE, (samples * 2**31).astype("<i4"))
+    wavfile.write(float32, RATE, samples.astype("<f4"))
+
+    paths = [pcm16, pcm24, pcm32, float32]
+    result = run_cli("--json", *paths)
+    assert result.returncode == 0, result.stdout
+    assert not result.stderr
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["file"] for row in rows] == list(map(str, paths))
+    for row in rows:
+        assert row["status"] == "pass"
+        assert row["lufs"] == pytest.approx(rows[0]["lufs"], abs=0.1)
+
+
+def test_packed_pcm24_sign_and_stereo_downmix(tmp_path):
+    stereo = np.array([[-1, -0.5], [0, -2**-23], [1 - 2**-23, 0.5]])
+    path = write_pcm24(tmp_path / "stereo24.wav", stereo)
+    samples, rate = load_wav(path)
+    assert rate == RATE
+    np.testing.assert_array_equal(samples, stereo.mean(axis=1))
+
+
+def test_extensible_float32_preserves_levels(tmp_path):
+    stereo = np.array([[-1.25, -1], [0, 0.5], [1, 1.25]], dtype="<f4")
+    path = write_extensible_wav(tmp_path / "float.wav", stereo, subformat=3)
+    samples, rate = load_wav(path)
+    assert rate == RATE
+    np.testing.assert_array_equal(samples, stereo.mean(axis=1))
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_nonfinite_float_samples_are_input_errors(tmp_path, value):
+    path = tmp_path / "nonfinite.wav"
+    wavfile.write(path, RATE, np.array([0, value], dtype="<f4"))
+    with pytest.raises(ValueError, match="non-finite"):
+        load_wav(path)
+
+
+def test_bad_wav_headers_do_not_stop_a_batch(tmp_path, clips):
+    path = tmp_path / "float.wav"
+    wavfile.write(path, RATE, tone().astype("<f4"))
+    data = path.read_bytes()
+    no_channels = tmp_path / "no_channels.wav"
+    no_channels.write_bytes(data[:22] + b"\0\0" + data[24:])
+    no_audio_chunk = tmp_path / "no_data.wav"
+    end = data.index(b"data")
+    no_audio_chunk.write_bytes(data[:4] + struct.pack("<I", end - 8) + data[8:end])
+    compressed = tmp_path / "alaw.wav"
+    compressed.write_bytes(data[:20] + struct.pack("<H", 6) + data[22:])
+
+    result = run_cli("--json", no_channels, no_audio_chunk, compressed, clips["clean"])
+    assert result.returncode == 2, result.stderr
+    assert not result.stderr
+    rows = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["status"] for row in rows] == ["error", "error", "error", "pass"]
+    assert rows[2]["error"] == "unknown format: 6"
+
+
 def test_extensible_pcm_matches_regular_pcm(tmp_path):
     stereo = np.column_stack((tone(0.08), tone(0.16)))
     normal = write_wav(tmp_path / "pcm.wav", stereo)
@@ -140,12 +216,12 @@ def test_extensible_pcm_matches_regular_pcm(tmp_path):
     assert json.loads(result.stdout) == {**measure(normal, Thresholds()), "file": str(extensible)}
 
 
-@pytest.mark.parametrize("kind", ["float", "truncated"])
+@pytest.mark.parametrize("kind", ["float64", "truncated"])
 def test_extensible_unsupported_or_truncated_input_is_an_error(tmp_path, kind):
     path = tmp_path / "invalid-extensible.wav"
     stereo = np.column_stack((tone(0.08), tone(0.16)))
-    if kind == "float":
-        write_extensible_wav(path, stereo.astype("<f4"), subformat=3)
+    if kind == "float64":
+        write_extensible_wav(path, stereo.astype("<f8"), subformat=3)
     else:
         write_extensible_wav(path, (stereo * 32768).astype("<i2"))
         path.write_bytes(path.read_bytes()[:-4])
